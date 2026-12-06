@@ -128,41 +128,6 @@ class OperatorModel:
 
         return bloch_matrices(stepped, self.wave_vectors)
 
-    def h_slope_at(self, jacobian: dict[str, np.ndarray]) -> np.ndarray:
-        """Differentiate H in the design variables.
-
-        H is linear in the step, so its derivatives are the same at every
-        step and none is passed.
-
-        Parameters
-        ----------
-        jacobian : dict[str, numpy.ndarray]
-            Derivatives of G0, Gx and Gy in the design variables, each with
-            shape (P, r, r).
-
-        Returns
-        -------
-        numpy.ndarray
-            Derivatives of H with shape (K, P, r, r), complex.
-
-        Raises
-        ------
-        ValueError
-            If the derivatives of a factor are not (P, r, r).
-        """
-        for name in ("G0", "Gx", "Gy"):
-            derivatives = tuple(jacobian[name].shape)
-
-            # The design variables lead: forward-mode differentiation returns
-            # (r, r, P), which would broadcast as r derivatives instead
-            if len(derivatives) != 3 or derivatives[1] != derivatives[2]:
-                raise ValueError(
-                    f"The derivatives of {name} must have shape (P, r, r); "
-                    f"received {derivatives}."
-                )
-
-        return bloch_matrices(jacobian, self.wave_vectors)
-
     def d_at(
         self,
         operators: dict[str, np.ndarray],
@@ -214,7 +179,10 @@ class OperatorModel:
             Derivatives of D with shape (K, P, r, r), complex Hermitian.
         """
         h_operator = self.h_at(operators, jacobian, step)
-        h_slope = self.h_slope_at(jacobian)
+
+        # H is linear in the step, so its derivatives are the same at every
+        # step: the derivatives of the factors, combined as the factors are
+        h_slope = bloch_matrices(jacobian, self.wave_vectors)
 
         # The two terms of the product rule are adjoints of each other
         product = h_operator.conj().mT[:, None] @ h_slope

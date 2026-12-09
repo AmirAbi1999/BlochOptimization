@@ -6,47 +6,15 @@ cones on its auxiliary variables. The band-gap forms follow Men et al.; t_l
 and t_u are the eigenvalues at the lower and the upper edge of the gap.
 
 This module contains:
-    - Window
     - GapRatio
     - GapAround
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import numpy as np
 
-from .sdp_step import Cone
-
-
-@dataclass(frozen=True)
-class Window:
-    """One bound on one band at one wave vector.
-
-    The bound is constant + coefficients @ auxiliary, affine in the auxiliary
-    variables of the objective.
-
-    Attributes
-    ----------
-    wave_vector : int
-        Position of the wave vector among those of the model.
-    band : int
-        Band the bound acts on, counted from zero.
-    side : {"ceiling", "floor"}
-        Whether the band stays below the bound or above it.
-    constant : float
-        Part of the bound that no auxiliary variable moves.
-    coefficients : numpy.ndarray
-        Weights of the auxiliary variables in the bound, shape
-        (n_auxiliary,).
-    """
-
-    wave_vector: int
-    band: int
-    side: str
-    constant: float
-    coefficients: np.ndarray
+from .cones import Cone, Window
 
 
 class GapRatio:
@@ -146,8 +114,8 @@ class GapRatio:
         """
         return np.array([1.0, -1.0])
 
-    def denominator(self) -> np.ndarray:
-        """State the denominator of the ratio the step minimizes.
+    def normalizer(self) -> np.ndarray:
+        """State the denominator of the ratio, which normalizes the cost.
 
         Returns
         -------
@@ -161,7 +129,7 @@ class GapAround(GapRatio):
     """Band gap around a fixed frequency, relative to that frequency.
 
     The auxiliary variables are t_l, t_u and the half-width s, a fraction of
-    the frequency. The step maximizes s, a ratio with the denominator 1.
+    the frequency. The step maximizes s, a ratio with the normalizer 1.
 
     Parameters
     ----------
@@ -258,8 +226,8 @@ class GapAround(GapRatio):
         """
         return np.array([0.0, 0.0, -1.0])
 
-    def denominator(self) -> np.ndarray:
-        """State the denominator of the ratio the step minimizes.
+    def normalizer(self) -> np.ndarray:
+        """State the denominator of the ratio, which normalizes the cost.
 
         Returns
         -------

@@ -78,7 +78,7 @@ class GapRatio:
             band above it, for each wave vector.
         """
         # t_l and t_u lead the auxiliary variables, whatever follows them
-        lower_edge, upper_edge = np.eye(len(self.cost()))[:2]
+        lower_edge, upper_edge = np.eye(len(self.numerator()))[:2]
 
         return [
             window
@@ -104,7 +104,7 @@ class GapRatio:
         """
         return []
 
-    def cost(self) -> np.ndarray:
+    def numerator(self) -> np.ndarray:
         """State the numerator of the ratio the step minimizes.
 
         Returns
@@ -114,8 +114,8 @@ class GapRatio:
         """
         return np.array([1.0, -1.0])
 
-    def normalizer(self) -> np.ndarray:
-        """State the denominator of the ratio, which normalizes the cost.
+    def denominator(self) -> np.ndarray:
+        """State the denominator of the ratio the step minimizes.
 
         Returns
         -------
@@ -129,7 +129,7 @@ class GapAround(GapRatio):
     """Band gap around a fixed frequency, relative to that frequency.
 
     The auxiliary variables are t_l, t_u and the half-width s, a fraction of
-    the frequency. The step maximizes s, a ratio with the normalizer 1.
+    the frequency. The step maximizes s, a ratio with the denominator 1.
 
     Parameters
     ----------
@@ -216,7 +216,7 @@ class GapAround(GapRatio):
 
         return [upper, lower]
 
-    def cost(self) -> np.ndarray:
+    def numerator(self) -> np.ndarray:
         """State the numerator of the ratio the step minimizes.
 
         Returns
@@ -226,8 +226,8 @@ class GapAround(GapRatio):
         """
         return np.array([0.0, 0.0, -1.0])
 
-    def normalizer(self) -> np.ndarray:
-        """State the denominator of the ratio, which normalizes the cost.
+    def denominator(self) -> np.ndarray:
+        """State the denominator of the ratio the step minimizes.
 
         Returns
         -------

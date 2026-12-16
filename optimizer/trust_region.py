@@ -33,6 +33,7 @@ def optimize(
     budget: int,
     radius: float,
     *,
+    limits: tuple[np.ndarray, np.ndarray] | None = None,
     min_radius: float = 1e-6,
     inner_steps: int = 5,
 ) -> tuple[np.ndarray, list[dict[str, float]]]:
@@ -60,6 +61,9 @@ def optimize(
         and P for their derivatives.
     radius : float
         First radius of the trust region, and the largest it grows back to.
+    limits : tuple of numpy.ndarray, optional
+        Smallest and largest value of each design variable, each shape (P,),
+        infinite where a variable has no limit.
     min_radius : float, default=1e-6
         Radius below which the run stops.
     inner_steps : int, default=5
@@ -82,12 +86,20 @@ def optimize(
     Raises
     ------
     ValueError
-        If inner_steps is below 1.
+        If inner_steps is below 1, or if start lies outside the limits.
     """
     if inner_steps < 1:
         raise ValueError(
             f"inner_steps must be at least 1; received {inner_steps}."
         )
+
+    if limits is not None:
+        outside = np.flatnonzero((start < limits[0]) | (start > limits[1]))
+        if outside.size:
+            raise ValueError(
+                "start must lie inside the limits; design variables "
+                f"{outside.tolist()} lie outside."
+            )
 
     began = time.perf_counter()
     n_design = len(start)
@@ -116,11 +128,18 @@ def optimize(
     passes += n_design
 
     while passes < budget and radius >= min_radius:
+        # The limits hold for the design, and the step is taken from it
+        margins = (
+            None
+            if limits is None
+            else (limits[0] - design, limits[1] - design)
+        )
         step, predicted = _model_step(
             model, operators, jacobian, objective, score, radius, inner_steps,
+            margins,
         )
 
-        # No change raised the score of the model, or the program failed:
+        # No increment raised the score of the model, or the program failed:
         # a smaller region is tried without asking the network
         if not step.any():
             radius *= 0.25
@@ -184,8 +203,9 @@ def _model_step(
     score: float,
     radius: float,
     inner_steps: int,
+    limits: tuple[np.ndarray, np.ndarray] | None,
 ) -> tuple[np.ndarray, float]:
-    """Add up changes of the step for as long as the model's score rises.
+    """Add up increments of the step for as long as the model's score rises.
 
     Parameters
     ----------
@@ -203,29 +223,34 @@ def _model_step(
     radius : float
         Radius of the trust region, for the whole step.
     inner_steps : int
-        Most changes solved for.
+        Most increments solved for.
+    limits : tuple of numpy.ndarray or None
+        Smallest and largest step of each design variable, each shape (P,),
+        or None if no variable has a limit.
 
     Returns
     -------
     numpy.ndarray
-        Step with shape (P,), zero if no change raised the score.
+        Step with shape (P,), zero if no increment raised the score.
     float
         Score of the model at the step.
     """
     step = np.zeros(len(jacobian["G0"]))
 
     for _ in range(inner_steps):
-        change = solve_step(model, operators, jacobian, objective, step, radius)
-        if change is None:
+        increment = solve_step(
+            model, operators, jacobian, objective, step, radius, limits=limits,
+        )
+        if increment is None:
             break
 
-        eigenvalues, _ = model.forward(operators, jacobian, step + change)
+        eigenvalues, _ = model.forward(operators, jacobian, step + increment)
         reached = objective.score(eigenvalues)
 
         # Below this gain the tolerance of the solver decides the sign
         if reached <= score + 1e-9 * max(1.0, abs(score)):
             break
 
-        step, score = step + change, reached
+        step, score = step + increment, reached
 
     return step, score

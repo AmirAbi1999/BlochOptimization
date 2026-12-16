@@ -1,7 +1,7 @@
 """Cone programs of the optimizer: the blocks, their builders and the solvers.
 
 A block states that constants - coefficients @ x lies in a cone. The
-variables are the change of the step, then the objective's auxiliary ones.
+variables are the increment of the step, then the objective's auxiliary ones.
 A window is one bound on one band, and a builder writes it as a block. For
 the model D = H^H * H a ceiling is exact, a second-order cone for one band
 and a Schur block for a cluster of bands, and a floor uses the tangent of
@@ -12,6 +12,7 @@ This module contains:
     - Cone
     - Window
     - ball_cone
+    - box_cone
     - ceiling_cone
     - floor_cone
     - solve_cones
@@ -89,12 +90,12 @@ class Window:
 
 
 def ball_cone(step: np.ndarray, radius: float, n_auxiliary: int) -> Cone:
-    """Keep the step and its change inside the trust region.
+    """Keep the step and its increment inside the trust region.
 
     Parameters
     ----------
     step : numpy.ndarray
-        Step the change is added to, shape (P,).
+        Step the increment is added to, shape (P,).
     radius : float
         Radius of the trust region.
     n_auxiliary : int
@@ -103,13 +104,45 @@ def ball_cone(step: np.ndarray, radius: float, n_auxiliary: int) -> Cone:
     Returns
     -------
     Cone
-        Second-order cone |step + change| <= radius.
+        Second-order cone |step + increment| <= radius.
     """
     n_design = len(step)
     coefficients = np.zeros((n_design + 1, n_design + n_auxiliary))
     coefficients[1:, :n_design] = -np.eye(n_design)
 
     return Cone("second_order", coefficients, np.concatenate([[radius], step]))
+
+
+def box_cone(
+    step: np.ndarray,
+    lower: np.ndarray,
+    upper: np.ndarray,
+    n_auxiliary: int,
+) -> Cone:
+    """Keep the step and its increment between limits on single design variables.
+
+    Parameters
+    ----------
+    step : numpy.ndarray
+        Step the increment is added to, shape (P,).
+    lower, upper : numpy.ndarray
+        Smallest and largest step of each design variable, shape (P,),
+        infinite where a variable has no limit.
+    n_auxiliary : int
+        Number of auxiliary variables of the objective.
+
+    Returns
+    -------
+    Cone
+        Rows upper - step - increment >= 0 and step + increment - lower >= 0,
+        one for each finite limit.
+    """
+    identity = np.eye(len(step), len(step) + n_auxiliary)
+    coefficients = np.concatenate([identity, -identity])
+    constants = np.concatenate([upper - step, step - lower])
+    finite = np.isfinite(constants)
+
+    return Cone("nonnegative", coefficients[finite], constants[finite])
 
 
 def ceiling_cone(
@@ -120,7 +153,7 @@ def ceiling_cone(
 ) -> Cone:
     """Hold a cluster of bands below the bound of a window.
 
-    With K = H * U, linear in the change, the cluster is below the bound when
+    With K = H * U, linear in the increment, the cluster is below the bound when
     K^H * K <= bound * I. This is exact for the model D = H^H * H.
 
     Parameters
@@ -187,7 +220,7 @@ def floor_cone(
 ) -> Cone:
     """Hold a cluster of bands above the bound of a window.
 
-    With J = H * U, the product J^H * J lies above its tangent in the change,
+    With J = H * U, the product J^H * J lies above its tangent in the increment,
     so the tangent above the bound keeps the cluster above it. The bound is
     conservative for the model D = H^H * H.
 
@@ -342,13 +375,13 @@ def _psd_cone(
     """Write a Hermitian matrix inequality as one real PSD block.
 
     The matrix kept positive semidefinite is constant
-    + sum_p change_p * step_matrices_p + bound * bound_matrix, where bound
+    + sum_p increment_p * step_matrices_p + bound * bound_matrix, where bound
     is bound_coefficients @ auxiliary.
 
     Parameters
     ----------
     constant : numpy.ndarray
-        Hermitian matrix at no change and no bound, shape (n, n).
+        Hermitian matrix at no increment and no bound, shape (n, n).
     step_matrices : numpy.ndarray
         Hermitian matrix of each design variable, shape (P, n, n).
     bound_matrix : numpy.ndarray

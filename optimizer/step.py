@@ -15,7 +15,15 @@ import numpy as np
 
 from surrogate.spectrum import OperatorModel, bloch_matrices
 
-from .cones import Cone, Window, ball_cone, ceiling_cone, floor_cone, solve_ratio
+from .cones import (
+    Cone,
+    Window,
+    ball_cone,
+    box_cone,
+    ceiling_cone,
+    floor_cone,
+    solve_ratio,
+)
 from .objectives import GapRatio
 
 
@@ -27,13 +35,14 @@ def solve_step(
     step: np.ndarray,
     radius: float,
     *,
+    limits: tuple[np.ndarray, np.ndarray] | None = None,
     generation_rounds: int = 8,
     tolerance: float = 1e-6,
 ) -> np.ndarray | None:
-    """Solve for the best change of one step inside the trust region.
+    """Solve for the best increment of one step inside the trust region.
 
     Every window starts with the one band next to its bound. A window that
-    the model's eigenvalues break at the proposed step has its cluster
+    the model's eigenvalues break at the new step has its cluster
     doubled, up to every band on its side, and the program is solved again.
 
     Parameters
@@ -51,7 +60,10 @@ def solve_step(
     step : numpy.ndarray
         Step already taken on the model, shape (P,).
     radius : float
-        Radius of the trust region, for the step and its change together.
+        Radius of the trust region, for the step and its increment together.
+    limits : tuple of numpy.ndarray, optional
+        Smallest and largest step of each design variable, each shape (P,),
+        infinite where a variable has no limit.
     generation_rounds : int, default=8
         Most programs solved while the clusters grow.
     tolerance : float, default=1e-6
@@ -60,8 +72,8 @@ def solve_step(
     Returns
     -------
     numpy.ndarray or None
-        Change of the step with shape (P,), or None if the program has no
-        solution.
+        Increment of the step with shape (P,), or None if the program has
+        no solution.
 
     Raises
     ------
@@ -81,12 +93,13 @@ def solve_step(
     n_design = len(step)
     windows = objective.windows(eigenvalues)
 
-    # Neither part of the ratio weighs the change of the step
-    cost = np.concatenate([np.zeros(n_design), objective.cost()])
-    normalizer = np.concatenate([np.zeros(n_design), objective.normalizer()])
+    # Neither part of the ratio weighs the increment of the step
+    numerator = np.concatenate([np.zeros(n_design), objective.numerator()])
+    denominator = np.concatenate([np.zeros(n_design), objective.denominator()])
+    n_auxiliary = len(numerator) - n_design
 
     # The objective writes its own cones on the auxiliary variables alone
-    fixed = [ball_cone(step, radius, len(cost) - n_design)] + [
+    fixed = [ball_cone(step, radius, n_auxiliary)] + [
         Cone(
             cone.kind,
             np.pad(cone.coefficients, ((0, 0), (n_design, 0))),
@@ -94,31 +107,37 @@ def solve_step(
         )
         for cone in objective.cones(eigenvalues)
     ]
-    sizes = np.ones(len(windows), dtype=int)
+    if limits is not None:
+        fixed.append(box_cone(step, *limits, n_auxiliary))
 
-    for _ in range(generation_rounds):
+    cluster_sizes = np.ones(len(windows), dtype=int)
+    rounds_left = generation_rounds
+
+    while True:
         cones = fixed + [
-            _window_cone(window, size, h_operator, h_slope, eigenvectors)
-            for window, size in zip(windows, sizes)
+            _cluster_cone(window, size, h_operator, h_slope, eigenvectors)
+            for window, size in zip(windows, cluster_sizes)
         ]
-        solution = solve_ratio(cones, cost, normalizer)
+        solution = solve_ratio(cones, numerator, denominator)
         if solution is None:
             return None
 
-        change, auxiliary = solution[:n_design], solution[n_design:]
-        reached, _ = model.forward(operators, jacobian, step + change)
+        increment, auxiliary = solution[:n_design], solution[n_design:]
+        new_eigenvalues, _ = model.forward(operators, jacobian, step + increment)
+        next_cluster_sizes = _grow_clusters(
+            windows, cluster_sizes, new_eigenvalues, auxiliary, tolerance,
+        )
+        rounds_left -= 1
 
-        grown = _grow(windows, sizes, reached, auxiliary, tolerance)
-        if np.array_equal(grown, sizes):
-            break
-        sizes = grown
+        # Windows still broken after the last round are left to the trust
+        # region, which tests the step on the network
+        if np.array_equal(next_cluster_sizes, cluster_sizes) or rounds_left == 0:
+            return increment
 
-    # Windows still broken after the last round are left to the trust
-    # region, which tests the step on the network
-    return change
+        cluster_sizes = next_cluster_sizes
 
 
-def _window_cone(
+def _cluster_cone(
     window: Window,
     size: int,
     h_operator: np.ndarray,
@@ -164,23 +183,23 @@ def _window_cone(
     )
 
 
-def _grow(
+def _grow_clusters(
     windows: list[Window],
-    sizes: np.ndarray,
+    cluster_sizes: np.ndarray,
     eigenvalues: np.ndarray,
     auxiliary: np.ndarray,
     tolerance: float,
 ) -> np.ndarray:
-    """Double the cluster of every window that a proposed step breaks.
+    """Double the cluster of every window that the new step breaks.
 
     Parameters
     ----------
     windows : list of Window
         Windows of the program.
-    sizes : numpy.ndarray
+    cluster_sizes : numpy.ndarray
         Cluster size of each window, shape (n_windows,).
     eigenvalues : numpy.ndarray
-        Eigenvalues of the model at the proposed step, shape (K, r).
+        Eigenvalues of the model at the new step, shape (K, r).
     auxiliary : numpy.ndarray
         Auxiliary variables of the solution, shape (n_auxiliary,).
     tolerance : float
@@ -192,7 +211,7 @@ def _grow(
         New cluster sizes, shape (n_windows,). A cluster with every band on
         its side is certified and stays as it is.
     """
-    grown = sizes.copy()
+    next_cluster_sizes = cluster_sizes.copy()
 
     for position, window in enumerate(windows):
         bound = window.constant + window.coefficients @ auxiliary
@@ -205,6 +224,6 @@ def _grow(
             excess = -excess
 
         if excess > tolerance * max(1.0, abs(bound)):
-            grown[position] = min(largest, 2 * sizes[position])
+            next_cluster_sizes[position] = min(largest, 2 * cluster_sizes[position])
 
-    return grown
+    return next_cluster_sizes

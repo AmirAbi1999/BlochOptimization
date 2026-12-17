@@ -3,7 +3,8 @@
 Each worker process solves one cell at a time on one thread, and only arrays
 and settings cross a process boundary. The parent process performs every
 file write, so partial results are consistent on disk even if a worker dies
-mid-sweep::
+mid-sweep. A build that is started again skips the cases its log reports as
+solved::
 
     output_dir/
     |-- simulation_log.csv    one row per case: status, timing
@@ -150,8 +151,9 @@ class DatasetBuilder:
     def run(self) -> list[dict[str, Any]]:
         """Solve every case, persist the results, and return the simulation log.
 
-        Failed cases are logged and leave no response table; a broken worker
-        pool marks its unfinished cases as failed instead of raising.
+        Cases an earlier run of this build solved are kept and not solved
+        again. Failed cases are logged and leave no response table; a broken
+        worker pool marks its unfinished cases as failed instead of raising.
 
         Returns
         -------
@@ -160,15 +162,21 @@ class DatasetBuilder:
             worker_pid and error.
         """
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self._write_log([], "w")
-        log.info("Simulation log -> %s", self.log_path)
+
+        # The log starts again with the solved cases alone, so a case that
+        # failed or was cut short is solved once more
+        rows = self._solved_rows()
+        solved = {row["case"] for row in rows}
+        self._write_log(rows, "w")
+        log.info(
+            "Simulation log -> %s (%d cases solved earlier)",
+            self.log_path, len(rows),
+        )
 
         # A worker reads these when it first imports NumPy: with threaded
         # linear algebra the factorization is about ten times slower
         for name in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
             os.environ[name] = "1"
-
-        rows: list[dict[str, Any]] = []
 
         with ProcessPoolExecutor(
             max_workers=self.workers,
@@ -181,6 +189,7 @@ class DatasetBuilder:
                     self.materials, self.fe_config,
                 ): case
                 for case, mask in self.masks.items()
+                if case not in solved
             }
 
             for future in as_completed(futures):
@@ -199,7 +208,7 @@ class DatasetBuilder:
                 log.info(
                     "Case %d %s in %.1fs (%d/%d)",
                     result["case"], result["status"], result["elapsed_s"],
-                    len(rows) + 1, len(futures),
+                    len(rows) + 1, len(self.masks),
                 )
                 rows.append(self._save_result(result))
 
@@ -209,6 +218,31 @@ class DatasetBuilder:
         self._write_log(rows, "w")
 
         return rows
+
+    def _solved_rows(self) -> list[dict[str, Any]]:
+        """Read the log rows of the cases an earlier run of this build solved.
+
+        Returns
+        -------
+        list[dict[str, Any]]
+            Rows of the simulation log with the status "ok", none when the
+            log does not exist yet.
+        """
+        if not self.log_path.is_file():
+            return []
+
+        # A row is written after its response table, so a solved case has
+        # its table whole; a row a stop cut short has no error field yet
+        with open(self.log_path, newline="") as file:
+            return [
+                {
+                    **row,
+                    "case": int(row["case"]),
+                    "elapsed_s": float(row["elapsed_s"]),
+                }
+                for row in csv.DictReader(file)
+                if row["status"] == "ok" and row["error"] is not None
+            ]
 
     def _save_result(self, result: dict[str, Any]) -> dict[str, Any]:
         """Write the response table of one case and append its log row.

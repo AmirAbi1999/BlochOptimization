@@ -4,7 +4,7 @@ Every file of a dataset shares one directory, in the layout BlochOperator
 trains on. Wave vectors are in units of pi / a, on the triangle
 0 <= ky <= kx <= 1 that a p4mm cell needs::
 
-    dataset/pilot/
+    dataset/samples/
     |-- geometry.csv          one row per case: coefficients, stiff fraction
     |-- sweep.csv             that case's wave vectors, as JSON arrays
     |-- simulation_log.csv    one row per case: status, timing

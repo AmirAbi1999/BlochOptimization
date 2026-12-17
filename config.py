@@ -203,11 +203,11 @@ class DatasetConfig:
         Worker processes, each solving one cell at a time on one thread.
     """
 
-    output_dir: Path = Path(__file__).resolve().parent / "dataset" / "pilot"
-    n_cases: int = 1000
+    output_dir: Path = Path(__file__).resolve().parent / "dataset" / "samples"
+    n_cases: int = 11000
     n_grid: int = 11
     seed: int = 0
-    workers: int = 16
+    workers: int = 20
 
     def __post_init__(self) -> None:
         """Reject a dataset with no cell, no worker or a grid of one point."""

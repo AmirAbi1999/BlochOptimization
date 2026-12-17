@@ -1,0 +1,20 @@
+# Pins match the working .venv (Python 3.14, Windows).
+#
+# PyTorch is the CUDA 13.2 build, which does not live on PyPI. For a
+# CPU-only install, drop the index URL below and the +cu132 suffix.
+--extra-index-url https://download.pytorch.org/whl/cu132
+
+# Core numerics: every package
+numpy==2.5.5
+
+# Sparse matrices, the eigenvalue solver and Bessel functions: fe/,
+# optimizer/cones.py, geometry/
+scipy==1.18.1
+
+# Cell images and the derivatives through the network: geometry/, surrogate/,
+# build_dataset.py. The trained network itself comes from the BlochOperator
+# repository, which has its own requirements file.
+torch==2.15.0+cu132
+
+# Cone programs of the optimizer step: optimizer/cones.py
+clarabel==0.11.1

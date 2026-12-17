@@ -1,10 +1,12 @@
-"""Bloch bands of a two-phase unit cell by finite elements.
+"""Finite-element model of the Bloch waves in a two-phase unit cell.
 
-The cell is a square grid of houses in plane stress, each house of one phase
-and split into square four-node elements. K and M are assembled on the whole
-grid, and for a wave vector q the Bloch condition ties the right and top edges
-to the left and bottom ones through T(q), as in Ogren et al. (CMAME 420, 2024).
-The bands are the lowest solutions of T^H K T u = omega^2 T^H M T u.
+A cell is a square grid of houses in plane stress. Each house holds one phase
+and is meshed with square four-node elements. For a wave vector q, the nodes
+on the right and top edges move as their images on the left and bottom edges,
+turned by the phase of q, which T(q) states. The band frequencies are the
+lowest solutions of::
+
+    T(q)^H K T(q) u = omega^2 T(q)^H M T(q) u
 
 This module contains:
     - BlochFE
@@ -61,7 +63,7 @@ class BlochFE:
             Boolean mask of the houses, true where the stiff phase is, shape
             (n_houses, n_houses), with the rows along y.
         wave_vectors : numpy.ndarray
-            Nondimensional wave vectors q = k a, the phase advance across one
+            Nondimensional wave vectors, the phase advance across one
             cell, shape (K, 2).
 
         Returns
@@ -108,8 +110,10 @@ class BlochFE:
                 return_eigenvectors=False,
             )
 
-            # The solver keeps the factors in a reference cycle, and nothing
-            # frees them before the memory of a long sweep runs out
+            # The factors must be gone before the next wave vector builds its
+            # own: the name still holds them, and the solver keeps them in a
+            # reference cycle that only a collection frees
+            del factors
             gc.collect()
 
             # Rounding can leave the two rigid motions slightly below zero
@@ -276,22 +280,21 @@ def _bloch_reduction(n_elements: int, wave_vector: np.ndarray) -> sparse.csr_mat
     n_elements : int
         Elements along each side of the cell.
     wave_vector : numpy.ndarray
-        Nondimensional wave vector q = k a, shape (2,).
+        Nondimensional wave vector, shape (2,).
 
     Returns
     -------
     scipy.sparse.csr_matrix
         Complex matrix of shape (2 (n_elements + 1)^2, 2 n_elements^2).
     """
-    grid = np.arange(n_elements + 1)
-    row, column = np.meshgrid(grid, grid, indexing="ij")
+    every = np.arange((n_elements + 1) ** 2)
+    row, column = np.divmod(every, n_elements + 1)
 
-    every = (row * (n_elements + 1) + column).ravel()
-    kept = ((row % n_elements) * n_elements + column % n_elements).ravel()
+    kept = (row % n_elements) * n_elements + column % n_elements
     phase = np.exp(1j * (
         wave_vector[0] * (column == n_elements)
         + wave_vector[1] * (row == n_elements)
-    )).ravel()
+    ))
 
     nodes = sparse.csr_matrix(
         (phase, (every, kept)),
